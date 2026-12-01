@@ -37,7 +37,7 @@ modes: [odometry,slam]
 #   superpoint  python (MagicLeap weights, as config/config_euroc.yaml), cpp, ros (open weights)
 #   aliked      python, cpp, ros
 #   sift, xfeat cpp, ros
-features: [aliked]
+features: [aliked,sift,orb,superpoint,xfeat]
 num_features: 2000         # features extracted per image
 
 python:

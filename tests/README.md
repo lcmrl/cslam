@@ -127,3 +127,15 @@ Config `tests/test_config.yaml`. Features: aliked, 2000 per image. Python: min_s
 | Dataset | Features | Python odometry | Python SLAM | C++ odometry | C++ SLAM | ROS odometry | ROS SLAM |
 |---|---|---|---|---|---|---|---|
 | MH_01_easy | aliked | 0.792 | – | 1.009 | 0.061 | 1.009 | 0.061 |
+
+### 2026-12-01 22:50
+
+Config `tests/test_config.yaml`. Features: aliked, sift, orb, superpoint, xfeat, 2000 per image. Python: min_solver True. C++ / ROS: PnP poselib, ROS bag rate auto.
+
+| Dataset | Features | Python odometry | Python SLAM | C++ odometry | C++ SLAM | ROS odometry | ROS SLAM |
+|---|---|---|---|---|---|---|---|
+| MH_01_easy | aliked | 0.792 | – | 1.009 | 0.061 | 1.009 | 0.061 |
+| MH_01_easy | sift | – | – | 0.218 | 0.038 | 0.218 | 0.038 |
+| MH_01_easy | orb | 3.127 | – | 2.744 | 0.474 | 2.744 | 0.474 |
+| MH_01_easy | superpoint | 2.958 | – | 1.868 | 0.272 | 1.868 | 0.272 |
+| MH_01_easy | xfeat | – | – | 3.078 | 0.308 | 3.078 | 0.308 |

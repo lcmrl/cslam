@@ -52,7 +52,8 @@ def evaluate_dataset(ds):
             ate[key] = r["status"]  # n/a or fail
             continue
         try:
-            tum = out / key / "trajectory.tum"
+            tum = out / "tum" / f"{key}.tum"  # evo input (the run folders may be shared, e.g. cpp_slam/)
+            tum.parent.mkdir(exist_ok=True)
             cslam(r["trajectory"], tum)
             est = file_interface.read_tum_trajectory_file(str(tum))
             coverage[key] = (est.timestamps[-1] - est.timestamps[0]) / duration
