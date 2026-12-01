@@ -38,7 +38,7 @@ def is_true(value):
 def launch_setup(context):
     arg = {name: LaunchConfiguration(name).perform(context) for name in (
         'mode', 'calibration_file', 'rig_file', 'params_file', 'image0', 'image1', 'bag', 'rate',
-        'loop', 'bag_delay', 'rviz', 'output_dir', 'loop_closure')}
+        'loop', 'bag_delay', 'rviz', 'output_dir', 'loop_closure', 'shutdown_at_end')}
     if arg['mode'] not in ('stereo', 'mono'):
         raise RuntimeError(f"mode must be stereo or mono, not {arg['mode']}")
     stereo = arg['mode'] == 'stereo'
@@ -55,8 +55,10 @@ def launch_setup(context):
         parameters.append({'output_dir': arg['output_dir']})
 
     actions = [
+        # sigterm_timeout: time to finish the queued keyframes and write the
+        # output files after Ctrl-C, before being killed.
         Node(package='cslam_ros', executable='slam_node', name='cslam',
-             output='screen', emulate_tty=True, parameters=parameters,
+             output='screen', emulate_tty=True, parameters=parameters, sigterm_timeout='60',
              remappings=[('image0', arg['image0']), ('image1', arg['image1'])]),
         # The odometry world (odom) is the first cam0 frame, optical convention
         # (z forward, y down). map is the same origin with ROS axes (x forward,
@@ -72,7 +74,8 @@ def launch_setup(context):
     if arg['bag']:
         # Delay: the node must be subscribed before the first images are played.
         actions += bag_play_actions(arg['bag'], arg['rate'], is_true(arg['loop']),
-                                    extra_args=['--delay', arg['bag_delay']])
+                                    extra_args=['--delay', arg['bag_delay']],
+                                    shutdown_at_end=is_true(arg['shutdown_at_end']))
     return actions
 
 
@@ -99,6 +102,8 @@ def generate_launch_description():
         DeclareLaunchArgument('loop', default_value='false', description='replay the bag when it ends'),
         DeclareLaunchArgument('bag_delay', default_value='3.0',
                               description='seconds before the bag starts (node start-up)'),
+        DeclareLaunchArgument('shutdown_at_end', default_value='false',
+                              description='stop everything when the bag ends (tests)'),
         DeclareLaunchArgument('rviz', default_value='true', description='start rviz2'),
         DeclareLaunchArgument('output_dir', default_value='',
                               description='if set: trajectory files, keyframes.txt, loops.txt written here'),

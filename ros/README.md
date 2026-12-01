@@ -129,6 +129,7 @@ ros2 launch cslam_ros slam.launch.py \
 | `bag` | (live) | bag to play; a ROS 1 `.bag` is converted once to `<name>_ros2/` |
 | `rate`, `loop`, `bag_delay` | `1.0`, `false`, `3.0` | bag playback (delay: node start-up) |
 | `rviz` | `true` | start rviz2 |
+| `shutdown_at_end` | `false` | stop everything (and write the output files) when the bag ends, for tests |
 | `output_dir` | (none) | also write the files of `colmap_slam`: `trajectory.txt`, `keyframes.txt`, `loops.txt`, `trajectory_optimized.txt` (at shutdown) |
 
 The options in `config/slam.yaml` have the meaning of the command-line

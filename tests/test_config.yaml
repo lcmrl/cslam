@@ -1,0 +1,38 @@
+# Configuration of the COLMAP-SLAM tests (run_tests.py). See README.md.
+
+# EuRoC sequences. Each folder holds mav0/ (directly or in one subfolder, e.g.
+# MH_01_easy/MH_01_easy/mav0) with the images, the camera calibration
+# (cam0/sensor.yaml, cam1/sensor.yaml) and the ground truth
+# (state_groundtruth_estimate0/data.csv). ROS also needs a bag in the folder:
+# <name>_ros2/ (ROS 2), or <name>.bag (ROS 1, converted once to <name>_ros2/
+# next to it), otherwise one is written from the images in the output folder.
+datasets:
+  - /home/threedom/Desktop/github_lcmrl/cslam/assets/machine_hall/MH_01_easy
+  # - /home/threedom/Desktop/github_lcmrl/cslam/assets/machine_hall/MH_02_easy
+  # - /home/threedom/Desktop/github_lcmrl/cslam/assets/machine_hall/MH_03_medium
+
+# Code versions to test: python, cpp, ros
+implementations: [python, cpp, ros]
+
+# odometry: visual odometry only. slam: odometry + loop closure + pose graph
+# (C++ and ROS only; the Python version has no loop closure).
+modes: [odometry, slam]
+
+# Local features, the same for every version where available:
+#   orb         python, cpp, ros
+#   superpoint  python (MagicLeap weights, as config/config_euroc.yaml), cpp, ros (open weights)
+#   aliked      python, cpp, ros
+#   sift, xfeat cpp, ros
+features: orb
+num_features: 2000         # features extracted per image
+
+python:
+  min_solver: true         # colmap-odometry minimal solver (general.min_solver)
+
+cpp_ros:                   # C++ and ROS (same code)
+  pnp: poselib             # opencv | poselib
+  ros_rate: 1.0            # bag playback rate; lower it if the odometry drops frames
+
+# Output folder (relative to this file): generated config / calibration files,
+# trajectories, logs, ATE and the report (report.pdf).
+output_dir: output

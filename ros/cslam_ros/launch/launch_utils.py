@@ -4,7 +4,8 @@ import tempfile
 
 import yaml
 from ament_index_python.packages import get_package_share_directory
-from launch.actions import ExecuteProcess, LogInfo, RegisterEventHandler
+from launch.actions import EmitEvent, ExecuteProcess, LogInfo, RegisterEventHandler, TimerAction
+from launch.events import Shutdown
 from launch.event_handlers import OnProcessExit
 
 
@@ -43,9 +44,11 @@ def rviz_config_with_images(rviz_file, image_topics):
     return path
 
 
-def bag_play_actions(bag, rate='1.0', loop=False, extra_args=()):
+def bag_play_actions(bag, rate='1.0', loop=False, extra_args=(), shutdown_at_end=False):
     """Actions that play `bag`. A ROS 1 bag (file.bag) is first converted once
-    to a ROS 2 bag in file_ros2/ next to it (ros2 bag play cannot read it)."""
+    to a ROS 2 bag in file_ros2/ next to it (ros2 bag play cannot read it).
+    shutdown_at_end: stop the whole launch 3 s after the bag ends (for tests;
+    the nodes then write their output files)."""
     convert = None
     if bag.endswith('.bag') and os.path.isfile(bag):
         ros2_bag = bag[:-len('.bag')] + '_ros2'
@@ -62,13 +65,20 @@ def bag_play_actions(bag, rate='1.0', loop=False, extra_args=()):
     if loop:
         cmd.append('--loop')
     play = ExecuteProcess(cmd=cmd, output='screen')
+    if shutdown_at_end and not loop:
+        play_and_stop = [play, RegisterEventHandler(OnProcessExit(
+            target_action=play,
+            on_exit=[TimerAction(period=3.0, actions=[
+                EmitEvent(event=Shutdown(reason='bag finished'))])]))]
+    else:
+        play_and_stop = [play]
     if convert is None:
-        return [play]
+        return play_and_stop
     return [
         LogInfo(msg=f'Converting the ROS 1 bag to ROS 2 in {bag} (only the first time)...'),
         convert,
         RegisterEventHandler(OnProcessExit(
             target_action=convert,
-            on_exit=lambda event, _: [play] if event.returncode == 0 else
+            on_exit=lambda event, _: play_and_stop if event.returncode == 0 else
             [LogInfo(msg='Bag conversion failed (see the errors above).')])),
     ]
