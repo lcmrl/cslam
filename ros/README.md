@@ -67,15 +67,37 @@ colcon build && source install/setup.bash
 
 ## SLAM
 
-```bash
-# EuRoC stereo (the default calibration), on a bag
-ros2 launch cslam_ros slam.launch.py bag:=/data/MH_01_easy.bag
+Two launch files, same arguments:
 
+| launch file | runs | rviz2 shows |
+|---|---|---|
+| `slam.launch.py` | full SLAM: odometry + loop detection + pose-graph optimization | odometry path (green), optimized path (orange), loops (blue: verified, yellow: tentative), keyframes |
+| `odometry.launch.py` | visual odometry only (= `slam.launch.py loop_closure:=false`) | odometry path, keyframes |
+
+```bash
+# Visual odometry only, EuRoC stereo on a bag
+ros2 launch cslam_ros odometry.launch.py \
+    calibration_file:=/workspace/calibration/calibration_euroc.yaml \
+    rig_file:=/workspace/calibration/camera_rig_euroc.yaml \
+    bag:=/data/MH_01_easy/MH_01_easy_ros2
+
+# Full SLAM, EuRoC stereo on a bag (same arguments)
+ros2 launch cslam_ros slam.launch.py \
+    calibration_file:=/workspace/calibration/calibration_euroc.yaml \
+    rig_file:=/workspace/calibration/camera_rig_euroc.yaml \
+    bag:=/data/MH_01_easy/MH_01_easy_ros2
+```
+
+The EuRoC calibration files are the defaults, so for EuRoC both commands also
+work with `bag:=` only. Loops appear only when the camera comes back to a
+place already seen (on MH_01, well into the sequence); each verified loop is
+printed (`Verified loop: keyframe ...`) and the optimized path is corrected.
+
+More examples (each works with `odometry.launch.py` too):
+
+```bash
 # mono
 ros2 launch cslam_ros slam.launch.py mode:=mono bag:=/data/MH_01_easy.bag
-
-# odometry only (no loop detection, no pose graph)
-ros2 launch cslam_ros odometry.launch.py bag:=/data/MH_01_easy.bag
 
 # own camera, on a bag: calibration files, image topics of the bag, bag path
 # (ROS 2 bag folder or .mcap/.db3 file, or a ROS 1 .bag)
