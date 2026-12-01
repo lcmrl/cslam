@@ -8,6 +8,8 @@ compute the ATE against the ground truth and write a LaTeX report.
     python3 tests/run_tests.py --report-only    # only redo ATE + report from the last run
 
 Results of each dataset + local features in <output_dir>/<dataset>_<features>/.
+At the end of a run, the ATE table is appended (with date and time) to the
+"Results" section of tests/README.md.
 Runs (version + mode) that already have a result there are skipped, unless --force.
 
 Needs: python3 with PyYAML (host), python/.venv (Python version), the Docker
@@ -36,6 +38,9 @@ MODES = ("odometry", "slam")
 PYTHON_FEATURES = {"orb": "orb", "superpoint": "superpoint", "aliked": "aliked"}
 CPP_FEATURES = ("orb", "sift", "aliked", "xfeat", "superpoint")
 ROS_DOMAIN_ID = "77"  # tests do not see (or disturb) other ROS nodes
+README = TESTS / "README.md"
+RESULTS_HEADER = "## Results"
+MIN_COVERAGE = 0.9  # as tools/evaluate.py
 
 
 # ------------------------------------------------------------------ helpers --
@@ -203,7 +208,8 @@ def run_ros(ds, mode, cfg, run_dir):
     ok = run(docker_cmd(ROS_IMAGE, command, ds["mounts"], "/workspace/ros", ros=True),
              run_dir / "log.txt", timeout=int(2 * duration + 1200))
     name = "trajectory_optimized.txt" if mode == "slam" else "trajectory.txt"
-    result = {"status": "ok" if ok and (run_dir / name).is_file() else "fail",
+    result = {"status": "ok" if ok and (run_dir / name).is_file() and (run_dir / "trajectory.txt").is_file()
+              else "fail",
               "trajectory": run_dir / name, "note": f"bag rate {rate}"}
     # Frames dropped (odometry slower than the bag): not comparable with C++
     dropped = re.findall(r"frames processed, (\d+) dropped", (run_dir / "log.txt").read_text(errors="ignore"))
@@ -213,14 +219,13 @@ def run_ros(ds, mode, cfg, run_dir):
 
 
 def ros_rate(ds, cfg):
-    """Bag playback rate. auto: from the speed of the C++ odometry on the same
+    """Bag playback rate. auto: from the speed of the C++ SLAM run on the same
     dataset + features (0.7 x its frame rate / 20 Hz, at most 1), so the ROS
-    odometry keeps up with the bag (with SLAM, NetVLAD shares the GPU); 0.5
-    if there is no C++ result yet."""
+    node keeps up with the bag; 0.5 if there is no C++ result yet."""
     rate = cfg["cpp_ros"].get("ros_rate", "auto")
     if rate != "auto":
         return float(rate)
-    status = ds["out"] / "cpp_odometry" / "status.json"
+    status = ds["out"] / "cpp_slam" / "status.json"
     if not status.is_file():
         return 0.5
     r = json.loads(status.read_text())
@@ -231,6 +236,71 @@ def ros_rate(ds, cfg):
 
 
 RUNNERS = {"python": run_python, "cpp": run_cpp, "ros": run_ros}
+
+
+def execute(ds, impl, mode, cfg, force, build):
+    """Runs `impl` in `mode` in ds["out"]/<impl>_<mode>/ (after build(impl)), or
+    reuses its result (status.json) unless force. Returns the result with
+    container paths."""
+    name, run_dir = ds["name"], ds["out"] / f"{impl}_{mode}"
+    status_file = run_dir / "status.json"
+    previous = json.loads(status_file.read_text()) if status_file.is_file() else None
+    needed = [previous.get("trajectory")] if previous and "trajectory" in previous else []
+    if impl != "python" and mode == "slam":
+        needed.append("trajectory.txt")  # odometry column, from the same run
+    if (not force and previous and previous["status"] in ("ok", "n/a")
+            and all((run_dir / n).is_file() for n in needed)):
+        log(f"{name}: {impl} {mode}: result found, skipped (--force to run it again)")
+        r = previous
+    else:
+        log(f"{name}: {impl} {mode}" + (" (odometry + SLAM results)" if impl != "python" else ""))
+        build(impl)
+        t0 = time.time()
+        r = RUNNERS[impl](ds, mode, cfg, run_dir)
+        r["seconds"] = round(time.time() - t0, 1)
+        log(f"  -> {r['status']} ({r['seconds']} s)" + (f"  {r['note']}" if r.get("note") else ""))
+        if "trajectory" in r:
+            r["trajectory"] = Path(r["trajectory"]).name  # relative to run_dir
+        run_dir.mkdir(parents=True, exist_ok=True)
+        status_file.write_text(json.dumps(r, indent=2))
+    r = dict(r)
+    if "trajectory" in r:
+        r["trajectory"] = container_path(ds, run_dir / r["trajectory"])
+    return r
+
+
+def append_results(out, manifest, config_path):
+    """Appends the ATE table of this run, with date and time, to the Results
+    section of tests/README.md (created at the end of the file if missing)."""
+    header = "| Dataset | Features | " + " | ".join(
+        f"{label} {mode}" for label in ("Python", "C++", "ROS") for mode in ("odometry", "SLAM")) + " |"
+    lines = [header, "|---|---|" + "---|" * 6]
+    for ds in manifest["datasets"]:
+        r = json.loads((out / ds["name"] / "ate.json").read_text())
+        cells = []
+        for impl in IMPLEMENTATIONS:
+            for mode in MODES:
+                v = r["ate"][f"{impl}_{mode}"]
+                if isinstance(v, str):
+                    cells.append({"n/a": "–"}.get(v, v))
+                else:
+                    partial = r["coverage"].get(f"{impl}_{mode}", 1.0) < MIN_COVERAGE
+                    cells.append(f"{v:.3f}" + ("†" if partial else ""))
+        lines.append(f"| {ds['dataset']} | {ds['feature']} | " + " | ".join(cells) + " |")
+    s = manifest["settings"]
+    config_path = Path(config_path).resolve()
+    if config_path.is_relative_to(REPO):
+        config_path = config_path.relative_to(REPO)
+    settings = (f"Config `{config_path}`. Features: {', '.join(s['features'])}, {s['num_features']} per image. "
+                f"Python: min_solver {s['python']['min_solver']}. C++ / ROS: PnP {s['cpp_ros']['pnp']}, "
+                f"ROS bag rate {s['cpp_ros'].get('ros_rate', 'auto')}.")
+    text = README.read_text()
+    if RESULTS_HEADER not in text:
+        text = text.rstrip("\n") + (f"\n\n{RESULTS_HEADER}\n\nATE RMSE [m] of each test run, appended by "
+                                     "`run_tests.py` (– = not run / not available, fail = run failed, "
+                                     "† = trajectory covering < 90% of the sequence).\n")
+    entry = f"\n### {time.strftime('%Y-%m-%d %H:%M')}\n\n{settings}\n\n" + "\n".join(lines) + "\n"
+    README.write_text(text.rstrip("\n") + "\n" + entry)
 
 
 def mount(ds, path):
@@ -341,34 +411,27 @@ def main():
 
                 runs = {}
                 for impl in IMPLEMENTATIONS:
+                    selected = [m for m in MODES if impl in impls and m in modes]
                     for mode in MODES:
-                        key = f"{impl}_{mode}"
-                        if impl not in impls or mode not in modes:
-                            runs[key] = {"status": "n/a", "note": "not selected"}
-                            continue
-                        run_dir = ds["out"] / key
-                        status_file = run_dir / "status.json"
-                        previous = json.loads(status_file.read_text()) if status_file.is_file() else None
-                        if (not args.force and previous and previous["status"] in ("ok", "n/a")
-                                and (previous["status"] == "n/a" or (run_dir / previous["trajectory"]).is_file())):
-                            log(f"{name}: {impl} {mode}: result found, skipped (--force to run it again)")
-                            r = previous
-                        else:
-                            log(f"{name}: {impl} {mode}")
-                            build(impl)
-                            t0 = time.time()
-                            r = RUNNERS[impl](ds, mode, fcfg, run_dir)
-                            r["seconds"] = round(time.time() - t0, 1)
-                            log(f"  -> {r['status']} ({r['seconds']} s)"
-                                + (f"  {r['note']}" if r.get("note") else ""))
-                            if "trajectory" in r:
-                                r["trajectory"] = Path(r["trajectory"]).name  # relative to run_dir
-                            run_dir.mkdir(parents=True, exist_ok=True)
-                            status_file.write_text(json.dumps(r, indent=2))
-                        r = dict(r)
-                        if "trajectory" in r:
-                            r["trajectory"] = container_path(ds, run_dir / r["trajectory"])
-                        runs[key] = r
+                        if mode not in selected:
+                            runs[f"{impl}_{mode}"] = {"status": "n/a", "note": "not selected"}
+                    if not selected:
+                        continue
+                    if impl == "python":  # odometry only (slam: n/a)
+                        for mode in selected:
+                            runs[f"{impl}_{mode}"] = execute(ds, impl, mode, fcfg, args.force, build)
+                    else:
+                        # C++ / ROS: one SLAM run gives both columns: odometry =
+                        # its trajectory.txt (the odometry, identical to running it
+                        # alone), SLAM = its trajectory_optimized.txt.
+                        r = execute(ds, impl, "slam", fcfg, args.force, build)
+                        for mode in selected:
+                            rm = dict(r)
+                            if mode == "odometry" and "trajectory" in r:
+                                rm["trajectory"] = r["trajectory"].replace("trajectory_optimized.txt",
+                                                                           "trajectory.txt")
+                                rm["note"] = "trajectory.txt of the SLAM run"
+                            runs[f"{impl}_{mode}"] = rm
                 results.append({"name": name, "dataset": ds["dataset"], "feature": feature,
                                 "inputs": {"calibration": str(calibration), "rig": str(rig),
                                            "python_rig": str(python_rig), "python_config": str(python_base)},
@@ -402,6 +465,10 @@ def main():
         sys.exit(f"Evaluation failed, see {out}/eval_*.log and report.log")
     print((out / "ate_table.txt").read_text())
     log(f"Report: {out / 'report.pdf'}")
+    if not args.report_only:
+        with open(manifest_path) as f:
+            append_results(out, json.load(f), args.config)
+        log(f"Results appended to {README}")
 
 
 if __name__ == "__main__":

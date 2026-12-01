@@ -75,14 +75,19 @@ the images into `results/bags/`.
    (trajectories, `log.txt`, `status.json`):
    - Python: `python/cslam.py` with `python/.venv` (odometry only: the
      Python version has no loop closure);
-   - C++: `cslam_odometry` (odometry) and `colmap_slam` (SLAM) in the
-     `colmap-slam-cpp` image;
-   - ROS: `slam.launch.py` with `loop_closure:=false` / `true` on the bag, in
-     the `colmap-slam-ros` image (real time: the sequence duration / `ros_rate`);
+   - C++ and ROS: one SLAM run gives both columns, the odometry (its
+     `trajectory.txt`, identical to running the odometry alone) and SLAM (its
+     `trajectory_optimized.txt`), in `cpp_slam/` / `ros_slam/`:
+     - C++: `colmap_slam` in the `colmap-slam-cpp` image;
+     - ROS: `slam.launch.py` on the bag in the `colmap-slam-ros` image (real
+       time: the sequence duration / `ros_rate`);
 4. in the `colmap-slam-eval` image (evo, LaTeX): ground truth moved to cam0,
-   ATE RMSE of each trajectory (SE(3) alignment, no scale, metres; SLAM =
-   `trajectory_optimized.txt`), `trajectories.pdf` per row, the table
-   (`ate_table.txt`, also printed) and `report.pdf`.
+   ATE RMSE of each trajectory (SE(3) alignment, no scale, metres),
+   `trajectories.pdf` per row, the table
+   (`ate_table.txt`, also printed) and `report.pdf`;
+5. appends the ATE table, with date and time and the main settings, to the
+   [Results](#results) section at the end of this README (not with
+   `--report-only`), so the README keeps the history of the test runs.
 
 A run that fails is marked `fail` in the table (see its `log.txt`); a column
 not selected or not available is `--`. A trajectory covering less than 90% of
@@ -110,3 +115,15 @@ side) and the Python odometry reinitializes at every frame.
   (`c++/models/`) and, for learned features, the ONNX models of
   colmap-odometry (`third_party/colmap-odometry/c++/models/`);
 - `colmap-slam-eval` (`c++/test/Dockerfile.eval`) is built automatically.
+
+## Results
+
+ATE RMSE [m] of each test run, appended by `run_tests.py` (– = not run / not available, fail = run failed, † = trajectory covering < 90% of the sequence).
+
+### 2026-12-01 18:09
+
+Config `tests/test_config.yaml`. Features: aliked, 2000 per image. Python: min_solver True. C++ / ROS: PnP poselib, ROS bag rate auto.
+
+| Dataset | Features | Python odometry | Python SLAM | C++ odometry | C++ SLAM | ROS odometry | ROS SLAM |
+|---|---|---|---|---|---|---|---|
+| MH_01_easy | aliked | 0.792 | – | 1.009 | 0.061 | 1.009 | 0.061 |
