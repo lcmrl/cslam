@@ -4,7 +4,11 @@ compute the ATE against the ground truth and write a LaTeX report.
 
     python3 tests/run_tests.py                  # uses tests/test_config.yaml
     python3 tests/run_tests.py -c my_config.yaml
+    python3 tests/run_tests.py --force          # run again what already has a result
     python3 tests/run_tests.py --report-only    # only redo ATE + report from the last run
+
+Results of each dataset + local features in <output_dir>/<dataset>_<features>/.
+Runs (version + mode) that already have a result there are skipped, unless --force.
 
 Needs: python3 with PyYAML (host), python/.venv (Python version), the Docker
 images colmap-slam-cpp (c++/), colmap-slam-ros (ros/) and colmap-slam-eval
@@ -14,6 +18,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -223,16 +228,16 @@ def run_ros(ds, mode, cfg, run_dir):
     run_dir.mkdir(parents=True, exist_ok=True)
     bag = find_bag(ds["folder"])
     if bag is None:  # no bag: one from the images, once
-        bag = ds["out"] / "bag"
+        bag = ds["bag_dir"]
         if not (bag / "metadata.yaml").is_file():
             log(f"  {ds['name']}: no bag, writing one from the images")
             shutil.rmtree(bag, ignore_errors=True)
             command = (f"source install/setup.bash && ros2 run cslam_ros images_to_bag.py "
                        f"{ds['mav0_c']}/cam0/data --right {ds['mav0_c']}/cam1/data -o {c(bag)}")
             if not run(docker_cmd(ROS_IMAGE, command, ds["mounts"], "/workspace/ros", ros=True),
-                       ds["out"] / "bag_log.txt"):
+                       bag.parent / f"{bag.name}_log.txt"):
                 return {"status": "fail", "note": "bag not written (bag_log.txt)"}
-    rate = float(cfg["cpp_ros"]["ros_rate"])
+    rate = ros_rate(ds, cfg)
     duration = len(list((ds["mav0"] / "cam0" / "data").iterdir())) / 20.0 / rate  # EuRoC: 20 Hz
     command = (f"source install/setup.bash && ros2 launch cslam_ros slam.launch.py "
                f"loop_closure:={'true' if mode == 'slam' else 'false'} mode:=stereo "
@@ -243,7 +248,31 @@ def run_ros(ds, mode, cfg, run_dir):
     ok = run(docker_cmd(ROS_IMAGE, command, ds["mounts"], "/workspace/ros", ros=True),
              run_dir / "log.txt", timeout=int(2 * duration + 1200))
     name = "trajectory_optimized.txt" if mode == "slam" else "trajectory.txt"
-    return {"status": "ok" if ok and (run_dir / name).is_file() else "fail", "trajectory": run_dir / name}
+    result = {"status": "ok" if ok and (run_dir / name).is_file() else "fail",
+              "trajectory": run_dir / name, "note": f"bag rate {rate}"}
+    # Frames dropped (odometry slower than the bag): not comparable with C++
+    dropped = re.findall(r"frames processed, (\d+) dropped", (run_dir / "log.txt").read_text(errors="ignore"))
+    if dropped and int(dropped[-1]) > 0:
+        result.update(status="fail", note=f"bag rate {rate}: {dropped[-1]} frames dropped, lower ros_rate")
+    return result
+
+
+def ros_rate(ds, cfg):
+    """Bag playback rate. auto: from the speed of the C++ odometry on the same
+    dataset + features (0.7 x its frame rate / 20 Hz, at most 1), so the ROS
+    odometry keeps up with the bag (with SLAM, NetVLAD shares the GPU); 0.5
+    if there is no C++ result yet."""
+    rate = cfg["cpp_ros"].get("ros_rate", "auto")
+    if rate != "auto":
+        return float(rate)
+    status = ds["out"] / "cpp_odometry" / "status.json"
+    if not status.is_file():
+        return 0.5
+    r = json.loads(status.read_text())
+    if r["status"] != "ok" or not r.get("seconds"):
+        return 0.5
+    frames = len(list((ds["mav0"] / "cam0" / "data").iterdir()))
+    return min(1.0, round(0.7 * frames / r["seconds"] / 20.0, 2))  # EuRoC: 20 Hz
 
 
 RUNNERS = {"python": run_python, "cpp": run_cpp, "ros": run_ros}
@@ -264,70 +293,96 @@ def container_path(ds, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-c", "--config", type=Path, default=TESTS / "test_config.yaml")
+    parser.add_argument("--force", action="store_true",
+                        help="run everything again, also the runs that already have a result")
     parser.add_argument("--report-only", action="store_true",
                         help="do not run the code: ATE and report from the last run")
     args = parser.parse_args()
     with open(args.config) as f:
         cfg = yaml.safe_load(f)
-    out = (args.config.resolve().parent / cfg.get("output_dir", "output")).resolve()
+    out = (args.config.resolve().parent / cfg.get("output_dir", "results")).resolve()
     out.mkdir(parents=True, exist_ok=True)
     manifest_path = out / "manifest.json"
 
     if not args.report_only:
         impls = [i for i in IMPLEMENTATIONS if i in cfg["implementations"]]
         modes = [m for m in MODES if m in cfg["modes"]]
-        unknown = set(cfg["implementations"]) - set(IMPLEMENTATIONS) | set(cfg["modes"]) - set(MODES)
+        features = cfg["features"] if isinstance(cfg["features"], list) else [cfg["features"]]
+        unknown = (set(cfg["implementations"]) - set(IMPLEMENTATIONS) | set(cfg["modes"]) - set(MODES)
+                   | set(features) - set(CPP_FEATURES))
         if unknown:
-            sys.exit(f"Unknown implementations / modes in the config: {sorted(unknown)}")
+            sys.exit(f"Unknown implementations / modes / features in the config: {sorted(unknown)}")
 
-        # Builds (incremental): C++ executables, ROS package (it builds the C++ modules too)
-        if "cpp" in impls:
-            log("Building the C++ version (c++/build)")
-            if not run(docker_cmd(CPP_IMAGE, "cmake -S . -B build > /dev/null && cmake --build build -j$(nproc)",
-                                  [], "/workspace/c++"), out / "build_cpp.log"):
-                sys.exit(f"C++ build failed, see {out / 'build_cpp.log'}")
-        if "ros" in impls:
-            log("Building the ROS version (ros/)")
-            if not run(docker_cmd(ROS_IMAGE, "colcon build", [], "/workspace/ros"), out / "build_ros.log"):
-                sys.exit(f"ROS build failed, see {out / 'build_ros.log'}")
+        # Builds (incremental), only before the first run that needs them:
+        # C++ executables, ROS package (it builds the C++ modules too)
+        builds = {"cpp": ("C++ version (c++/build)", CPP_IMAGE, "/workspace/c++",
+                          "cmake -S . -B build > /dev/null && cmake --build build -j$(nproc)"),
+                  "ros": ("ROS version (ros/)", ROS_IMAGE, "/workspace/ros", "colcon build")}
+        built = set()
 
-        datasets = []
+        def build(impl):
+            if impl not in builds or impl in built:
+                return
+            what, image, workdir, command = builds[impl]
+            log(f"Building the {what}")
+            if not run(docker_cmd(image, command, [], workdir), out / f"build_{impl}.log"):
+                sys.exit(f"Build failed, see {out / f'build_{impl}.log'}")
+            built.add(impl)
+
+        results = []
         for folder in cfg["datasets"]:
             folder = Path(folder).resolve()
             mav0 = find_mav0(folder)
-            ds = {"folder": folder, "name": folder.name, "mav0": mav0, "out": out / folder.name,
-                  "mounts": [(folder, "/data"), (out, "/out")]}
-            ds["out"].mkdir(parents=True, exist_ok=True)
-            ds["mav0_c"] = container_path(ds, mav0)
-            ds["calibration"], ds["rig"], size = write_calibration(mav0, ds["out"])
-            ds["python_config"] = ds["out"] / "python_config.yaml"
-            if cfg["features"] in PYTHON_FEATURES:
-                write_python_config(cfg, size, ds["python_config"])
-            ds["ros_params"] = ds["out"] / "ros_params.yaml"
-            write_ros_params(cfg, ds["ros_params"])
-            datasets.append(ds)
+            for feature in features:
+                fcfg = dict(cfg, features=feature)  # settings of this combination
+                name = f"{folder.name}_{feature}"
+                ds = {"folder": folder, "dataset": folder.name, "name": name, "mav0": mav0,
+                      "out": out / name, "bag_dir": out / "bags" / folder.name,
+                      "mounts": [(folder, "/data"), (out, "/out")]}
+                ds["out"].mkdir(parents=True, exist_ok=True)
+                ds["mav0_c"] = container_path(ds, mav0)
+                ds["calibration"], ds["rig"], size = write_calibration(mav0, ds["out"])
+                ds["python_config"] = ds["out"] / "python_config.yaml"
+                if feature in PYTHON_FEATURES:
+                    write_python_config(fcfg, size, ds["python_config"])
+                ds["ros_params"] = ds["out"] / "ros_params.yaml"
+                write_ros_params(fcfg, ds["ros_params"])
 
-        results = []
-        for ds in datasets:
-            runs = {}
-            for impl in IMPLEMENTATIONS:
-                for mode in MODES:
-                    key = f"{impl}_{mode}"
-                    if impl not in impls or mode not in modes:
-                        runs[key] = {"status": "n/a", "note": "not selected"}
-                        continue
-                    log(f"{ds['name']}: {impl} {mode}")
-                    t0 = time.time()
-                    r = RUNNERS[impl](ds, mode, cfg, ds["out"] / key)
-                    r["seconds"] = round(time.time() - t0, 1)
-                    log(f"  -> {r['status']} ({r['seconds']} s){'  ' + r.get('note', '') if r.get('note') else ''}")
-                    if "trajectory" in r:
-                        r["trajectory"] = container_path(ds, r["trajectory"])
-                    runs[key] = r
-            results.append({"name": ds["name"], "mav0": ds["mav0_c"], "out": container_path(ds, ds["out"]),
-                            "folder": str(ds["folder"]), "runs": runs})
-        manifest = {"settings": {k: cfg[k] for k in ("features", "num_features", "python", "cpp_ros")},
-                    "python_features": PYTHON_FEATURES.get(cfg["features"]),
+                runs = {}
+                for impl in IMPLEMENTATIONS:
+                    for mode in MODES:
+                        key = f"{impl}_{mode}"
+                        if impl not in impls or mode not in modes:
+                            runs[key] = {"status": "n/a", "note": "not selected"}
+                            continue
+                        run_dir = ds["out"] / key
+                        status_file = run_dir / "status.json"
+                        previous = json.loads(status_file.read_text()) if status_file.is_file() else None
+                        if (not args.force and previous and previous["status"] in ("ok", "n/a")
+                                and (previous["status"] == "n/a" or (run_dir / previous["trajectory"]).is_file())):
+                            log(f"{name}: {impl} {mode}: result found, skipped (--force to run it again)")
+                            r = previous
+                        else:
+                            log(f"{name}: {impl} {mode}")
+                            build(impl)
+                            t0 = time.time()
+                            r = RUNNERS[impl](ds, mode, fcfg, run_dir)
+                            r["seconds"] = round(time.time() - t0, 1)
+                            log(f"  -> {r['status']} ({r['seconds']} s)"
+                                + (f"  {r['note']}" if r.get("note") else ""))
+                            if "trajectory" in r:
+                                r["trajectory"] = Path(r["trajectory"]).name  # relative to run_dir
+                            run_dir.mkdir(parents=True, exist_ok=True)
+                            status_file.write_text(json.dumps(r, indent=2))
+                        r = dict(r)
+                        if "trajectory" in r:
+                            r["trajectory"] = container_path(ds, run_dir / r["trajectory"])
+                        runs[key] = r
+                results.append({"name": name, "dataset": ds["dataset"], "feature": feature,
+                                "mav0": ds["mav0_c"], "out": container_path(ds, ds["out"]),
+                                "folder": str(folder), "runs": runs})
+        manifest = {"settings": {"features": features, "num_features": cfg["num_features"],
+                                 "python": cfg["python"], "cpp_ros": cfg["cpp_ros"]},
                     "date": time.strftime("%Y-%m-%d %H:%M"), "datasets": results}
         with open(manifest_path, "w") as f:
             json.dump(manifest, f, indent=2)

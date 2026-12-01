@@ -18,12 +18,14 @@ implementations: [python, cpp, ros]
 # (C++ and ROS only; the Python version has no loop closure).
 modes: [odometry, slam]
 
-# Local features, the same for every version where available:
+# Local features: one or more (each dataset is run with each of them,
+# results in <output_dir>/<dataset>_<features>/), the same for every version
+# where available:
 #   orb         python, cpp, ros
 #   superpoint  python (MagicLeap weights, as config/config_euroc.yaml), cpp, ros (open weights)
 #   aliked      python, cpp, ros
 #   sift, xfeat cpp, ros
-features: orb
+features: [orb, superpoint]
 num_features: 2000         # features extracted per image
 
 python:
@@ -31,8 +33,13 @@ python:
 
 cpp_ros:                   # C++ and ROS (same code)
   pnp: poselib             # opencv | poselib
-  ros_rate: 1.0            # bag playback rate; lower it if the odometry drops frames
+  # ROS bag playback rate. auto: from the speed of the C++ odometry on the same
+  # dataset + features (about 1.0 for orb, 0.4 for superpoint), so the ROS
+  # node keeps up with the bag; or a number. A ROS run that drops frames fails.
+  ros_rate: auto
 
-# Output folder (relative to this file): generated config / calibration files,
-# trajectories, logs, ATE and the report (report.pdf).
-output_dir: output
+# Results folder (relative to this file): one folder per dataset + features
+# (generated config / calibration files, trajectories, logs, ATE), and the
+# report (report.pdf). Runs that already have a result there are skipped
+# (run_tests.py --force to run them again).
+output_dir: results

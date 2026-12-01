@@ -100,7 +100,7 @@ def fmt(value, best, coverage):
 def report(manifest):
     out = Path("/out")
     rows, text = [], []
-    header = "dataset".ljust(16) + "".join(f"{LABELS[i]} {m[:4]}".rjust(13) for i, m in COLUMNS)
+    header = "dataset".ljust(16) + "features".ljust(12) + "".join(f"{LABELS[i]} {m[:4]}".rjust(13) for i, m in COLUMNS)
     text.append(header)
     for ds in manifest["datasets"]:
         with open(Path(ds["out"]) / "ate.json") as f:
@@ -111,24 +111,24 @@ def report(manifest):
         # Best value among the trajectories that cover the sequence
         numbers = [v for v, c in zip(values, cov) if not isinstance(v, str) and c >= MIN_COVERAGE]
         best = min(numbers) if numbers else None
-        rows.append(tex(ds["name"]) + " & " + " & ".join(fmt(v, best, c) for v, c in zip(values, cov))
+        rows.append(tex(ds["dataset"]) + " & " + tex(ds["feature"]) + " & " + " & ".join(fmt(v, best, c) for v, c in zip(values, cov))
                     + r" \\")
-        text.append(ds["name"].ljust(16) + "".join(
+        text.append(ds["dataset"].ljust(16) + ds["feature"].ljust(12) + "".join(
             (v if isinstance(v, str) else f"{v:.3f}" + ("*" if c < MIN_COVERAGE else "")).rjust(13)
             for v, c in zip(values, cov)))
     (out / "ate_table.txt").write_text("ATE RMSE [m]\n" + "\n".join(text) + "\n"
                                       + f"* = trajectory with < {MIN_COVERAGE:.0%} of the frames\n")
 
     s = manifest["settings"]
-    py = manifest["python_features"]
-    settings = (f"Local features: {tex(s['features'])}, {s['num_features']} per image"
-                + (f" (Python: {tex(py)})" if py and py != s["features"] else "")
+    settings = (f"Local features: {tex(', '.join(s['features']))}, {s['num_features']} per image"
+                + " (superpoint: MagicLeap weights in Python, open weights in C++ and ROS)"
+                * ("superpoint" in s["features"])
                 + f". Python: minimal solver {'on' if s['python']['min_solver'] else 'off'}."
                 + f" C++ and ROS: PnP {tex(s['cpp_ros']['pnp'])}, ROS bag rate {s['cpp_ros']['ros_rate']}.")
     figures = "\n".join(
         rf"""\begin{{figure}}[H]\centering
 \includegraphics[width=\textwidth]{{{ds['name']}/trajectories.pdf}}
-\caption{{{tex(ds['name'])}: aligned trajectories, top view (x-y, metres).}}
+\caption{{{tex(ds['dataset'])}, {tex(ds['feature'])}: aligned trajectories, top view (x-y, metres).}}
 \end{{figure}}""" for ds in manifest["datasets"])
     doc = rf"""\documentclass[11pt,a4paper]{{article}}
 \usepackage[margin=2.2cm]{{geometry}}
@@ -142,16 +142,16 @@ def report(manifest):
 {manifest['date']}. {settings}
 
 \begin{{table}}[H]\centering
-\begin{{tabular}}{{l cc cc cc}}
+\begin{{tabular}}{{ll cc cc cc}}
 \toprule
- & \multicolumn{{2}}{{c}}{{Python}} & \multicolumn{{2}}{{c}}{{C++}} & \multicolumn{{2}}{{c}}{{ROS}} \\
-\cmidrule(lr){{2-3}}\cmidrule(lr){{4-5}}\cmidrule(lr){{6-7}}
-Dataset & Odometry & SLAM & Odometry & SLAM & Odometry & SLAM \\
+ & & \multicolumn{{2}}{{c}}{{Python}} & \multicolumn{{2}}{{c}}{{C++}} & \multicolumn{{2}}{{c}}{{ROS}} \\
+\cmidrule(lr){{3-4}}\cmidrule(lr){{5-6}}\cmidrule(lr){{7-8}}
+Dataset & Features & Odometry & SLAM & Odometry & SLAM & Odometry & SLAM \\
 \midrule
 {chr(10).join(rows)}
 \bottomrule
 \end{{tabular}}
-\caption{{ATE RMSE [m] of cam0, SE(3) alignment to the ground truth (no scale). Best per dataset in bold.
+\caption{{ATE RMSE [m] of cam0, SE(3) alignment to the ground truth (no scale). Best per row in bold.
 -- = not run or not available (the Python version has no loop closure), fail = the run failed (see its log.txt),
 $^\dagger$ = the trajectory has less than {MIN_COVERAGE * 100:.0f}\% of the frames (tracking lost): ATE of that part only.}}
 \end{{table}}
