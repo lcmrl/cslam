@@ -24,15 +24,35 @@ combinations in the config.
 
 | key | |
 |---|---|
-| `datasets` | EuRoC sequence folders, e.g. `assets/machine_hall/MH_01_easy` (one or more) |
+| `datasets` | one or more EuRoC sequences, each with `path` (sequence folder), `calibration`, `rig` (C++ / ROS), `python_rig` (Python) and optionally `python_config` (see below) |
 | `implementations` | `python`, `cpp`, `ros` |
 | `modes` | `odometry` (visual odometry), `slam` (odometry + loop closure + pose graph; C++ and ROS only) |
 | `features` | one or more, e.g. `[orb, superpoint]`: `orb`, `superpoint`, `aliked` (all versions), `sift`, `xfeat` (C++, ROS) |
 | `num_features` | features per image |
+| `python.config` | base config of the Python version (default `config/config_euroc.yaml`) |
 | `python.min_solver` | colmap-odometry minimal solver on/off |
 | `cpp_ros.pnp` | `opencv` or `poselib` |
 | `cpp_ros.ros_rate` | bag playback rate: `auto` (from the speed of the C++ odometry on the same dataset + features, so the ROS node keeps up) or a number. A ROS run that drops frames is marked `fail` |
 | `output_dir` | results folder, relative to the config file (default `tests/results`) |
+
+```yaml
+datasets:
+  - path: /path/to/assets/machine_hall/MH_01_easy
+    calibration: ../calibration/calibration_euroc.yaml
+    rig: ../calibration/camera_rig_euroc.yaml
+    python_rig: calibration/python_camera_rig_euroc.yaml
+```
+
+Relative paths are from the folder of the config file. The calibration files
+are used as they are (nothing is generated): `calibration` by all versions,
+`rig` by C++ / ROS, `python_rig` by Python, in the two rig conventions below.
+`tests/calibration/python_camera_rig_euroc.yaml` is the Python rig of EuRoC
+(the inverse of `calibration/camera_rig_euroc.yaml`). If `rig` and `python_rig`
+look like the same convention, the run stops. The Python config (`python.config`,
+or the dataset's `python_config`) is the base: features, number of features,
+`min_solver` and the frame range (all frames) come from the test settings, and
+the effective copy is written to the results folder (`python_config.yaml`).
+Results are not rerun when the calibration files change: use `--force`.
 
 A dataset folder must contain `mav0/` (directly or in a subfolder, as
 `MH_01_easy/MH_01_easy/mav0`) with the images, `cam*/sensor.yaml` and the
@@ -46,10 +66,8 @@ the images into `results/bags/`.
 1. builds the C++ code (`c++/build`) and the ROS package (incremental), only
    if a run of that version is needed;
 2. for each dataset + features, writes into `results/<dataset>_<features>/`
-   the files the versions need, without touching `calibration/` and `config/`:
-   - `calibration.yaml`, `camera_rig.yaml`: from `mav0/cam*/sensor.yaml`
-     (same format as `calibration/`, read by all versions);
-   - `python_config.yaml`: `config/config_euroc.yaml` with the test features,
+   the settings files (the inputs are not modified):
+   - `python_config.yaml`: the Python base config with the test features,
      number of features, minimal solver, all frames;
    - `ros_params.yaml`: `ros/cslam_ros/config/slam.yaml` with the test settings;
 3. runs each selected version and mode that has no result yet, on all the
@@ -67,9 +85,21 @@ the images into `results/bags/`.
    (`ate_table.txt`, also printed) and `report.pdf`.
 
 A run that fails is marked `fail` in the table (see its `log.txt`); a column
-not selected or not available is `--`. A trajectory with less than 90% of the
-frames (tracking lost) is marked `†` (`*` in `ate_table.txt`): its ATE covers
-only that part of the sequence, and it is never the best value.
+not selected or not available is `--`. A trajectory covering less than 90% of
+the sequence duration (tracking lost) is marked `†` (`*` in `ate_table.txt`):
+its ATE covers only that part of the sequence, and it is never the best value.
+The Python version writes only its keyframes, so its ATE is on keyframes.
+
+The rig file has opposite conventions in the two code bases, so each gets its
+own:
+
+| config key | read by | `cam1` is | EuRoC file, `cam1.translation` |
+|---|---|---|---|
+| `rig` | C++, ROS | pose of cam1 in the cam0 frame: p_cam0 = R p_cam1 + t | `calibration/camera_rig_euroc.yaml`, `[0.110, ...]` |
+| `python_rig` | Python (colmap-odometry, pycolmap `cams_from_world`) | cam1_from_cam0, the inverse: p_cam1 = R p_cam0 + t | `tests/calibration/python_camera_rig_euroc.yaml`, `[-0.110, ...]` |
+
+With the C++ rig the Python stereo triangulation fails (cam1 on the wrong
+side) and the Python odometry reinitializes at every frame.
 
 ## Requirements
 

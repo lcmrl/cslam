@@ -7,8 +7,10 @@ the colmap-slam-eval image (output folder at /out, dataset folder at /data):
 ATE: RMSE of the cam0 positions after an SE(3) alignment (Umeyama, no scale:
 stereo is metric), in metres, as c++/test/run_machine_hall.sh. The ground
 truth (body frame) is moved to cam0 by c++/test/tools/to_tum.py.
-Coverage: poses in the trajectory / cam0 images. Below MIN_COVERAGE the ATE
-is marked in the table (it is computed on a part of the sequence only).
+Coverage: time span of the trajectory / duration of the sequence (cam0
+images). Below MIN_COVERAGE the ATE is marked in the table (tracking stopped:
+it is computed on a part of the sequence only). Time, not number of poses: the
+Python version writes only its keyframes.
 """
 import os
 import json
@@ -40,7 +42,8 @@ def evaluate_dataset(ds):
     euroc_gt(ds["mav0"], gt_path, "cam0")
     gt = file_interface.read_tum_trajectory_file(str(gt_path))
 
-    num_images = len(os.listdir(os.path.join(ds["mav0"], "cam0", "data")))
+    stamps = sorted(int(os.path.splitext(n)[0]) for n in os.listdir(os.path.join(ds["mav0"], "cam0", "data")))
+    duration = (stamps[-1] - stamps[0]) * 1e-9
     ate, coverage, aligned = {}, {}, {}
     for impl, mode in COLUMNS:
         key = f"{impl}_{mode}"
@@ -52,7 +55,7 @@ def evaluate_dataset(ds):
             tum = out / key / "trajectory.tum"
             cslam(r["trajectory"], tum)
             est = file_interface.read_tum_trajectory_file(str(tum))
-            coverage[key] = est.num_poses / num_images
+            coverage[key] = (est.timestamps[-1] - est.timestamps[0]) / duration
             ref, est = sync.associate_trajectories(gt, est, max_diff=0.01)
             est.align(ref, correct_scale=False)
             ape = metrics.APE(metrics.PoseRelation.translation_part)
@@ -71,7 +74,7 @@ def evaluate_dataset(ds):
         for impl in ("python", "cpp", "ros"):
             key = f"{impl}_{mode}"
             if key in aligned:
-                partial = "" if coverage[key] >= MIN_COVERAGE else f", {coverage[key]:.0%} of frames"
+                partial = "" if coverage[key] >= MIN_COVERAGE else f", {coverage[key]:.0%} of the sequence"
                 plot.traj(ax, plot.PlotMode.xy, aligned[key], style=STYLES[impl], color=COLORS[impl],
                           label=f"{LABELS[impl]} ({ate[key]:.2f} m{partial})", alpha=0.8)
         ax.set_title("Odometry" if mode == "odometry" else "SLAM (odometry + loop closure + pose graph)",
@@ -117,7 +120,7 @@ def report(manifest):
             (v if isinstance(v, str) else f"{v:.3f}" + ("*" if c < MIN_COVERAGE else "")).rjust(13)
             for v, c in zip(values, cov)))
     (out / "ate_table.txt").write_text("ATE RMSE [m]\n" + "\n".join(text) + "\n"
-                                      + f"* = trajectory with < {MIN_COVERAGE:.0%} of the frames\n")
+                                      + f"* = trajectory covering < {MIN_COVERAGE:.0%} of the sequence\n")
 
     s = manifest["settings"]
     settings = (f"Local features: {tex(', '.join(s['features']))}, {s['num_features']} per image"
@@ -153,7 +156,8 @@ Dataset & Features & Odometry & SLAM & Odometry & SLAM & Odometry & SLAM \\
 \end{{tabular}}
 \caption{{ATE RMSE [m] of cam0, SE(3) alignment to the ground truth (no scale). Best per row in bold.
 -- = not run or not available (the Python version has no loop closure), fail = the run failed (see its log.txt),
-$^\dagger$ = the trajectory has less than {MIN_COVERAGE * 100:.0f}\% of the frames (tracking lost): ATE of that part only.}}
+$^\dagger$ = the trajectory covers less than {MIN_COVERAGE * 100:.0f}\% of the sequence (tracking lost): ATE of that part only.
+Python: keyframes only (its trajectory output); C++ and ROS: every frame.}}
 \end{{table}}
 
 {figures}
