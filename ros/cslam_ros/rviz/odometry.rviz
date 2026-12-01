@@ -1,0 +1,70 @@
+# rviz2 layout of odometry.launch.py (the launch file adds the cam0 image).
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Property Tree Widget:
+      Expanded: ~
+      Splitter Ratio: 0.5
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Enabled: true
+      Name: Grid
+      Cell Size: 1
+      Plane Cell Count: 30
+      Reference Frame: map
+    - Class: rviz_default_plugins/Path
+      Enabled: true
+      Name: Trajectory
+      Color: 25; 255; 0
+      Line Style: Lines
+      Topic:
+        Value: /cslam_odometry/path
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/PoseArray
+      Enabled: true
+      Name: Keyframes
+      Shape: Axes
+      Axes Length: 0.3
+      Axes Radius: 0.02
+      Topic:
+        Value: /cslam_odometry/keyframes
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/TF
+      Enabled: true
+      Name: TF
+      Marker Scale: 1
+      Show Names: true
+      Show Axes: true
+      Show Arrows: false
+  Enabled: true
+  Global Options:
+    Background Color: 48; 48; 48
+    Fixed Frame: map
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 15
+      Name: Current View
+      Target Frame: map
+      Pitch: 0.8
+      Yaw: 3.9
+      Value: Orbit (rviz)
+    Saved: ~
+Window Geometry:
+  Height: 900
+  Width: 1400
+  X: 50
+  Y: 50

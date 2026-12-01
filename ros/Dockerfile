@@ -6,9 +6,10 @@
 # rosbag2. Both images are Ubuntu 24.04 (noble), the platform of ROS 2 Jazzy.
 #
 # The code is not copied in the image: run_docker.sh mounts the whole
-# repository at /workspace, and the ROS package (ros/cslam_ros) compiles the
-# C++ modules in place from /workspace/c++. A change in c++/ is picked up by
-# the next "colcon build".
+# repository at /workspace, and the ROS package (ros/cslam_ros) links the C++
+# libraries from the C++ build folder, /workspace/c++/build (colcon build
+# rebuilds them there first). A change in c++/ is picked up by the next
+# "colcon build".
 #
 # Build (from inside the ros/ folder):  ./build_docker.sh
 # Run:                                  ./run_docker.sh

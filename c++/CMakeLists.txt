@@ -104,3 +104,23 @@ target_link_libraries(cslam_reloc PRIVATE cslam_reloc_module)
 # Full pipeline: all modules in one process, on parallel threads.
 add_executable(colmap_slam apps/colmap_slam.cpp)
 target_link_libraries(colmap_slam PRIVATE cslam_odometry_module cslam_vloop_module cslam_pgo_module)
+
+# ------------------------------------------------------------------- export --
+# The libraries can be used from this build folder by other CMake projects
+# (e.g. the ROS 2 package in ../ros), without installing or copying them:
+#   find_package(cslam REQUIRED CONFIG PATHS /path/to/c++/build NO_DEFAULT_PATH)
+#   target_link_libraries(my_node cslam::cslam_odometry_module)
+export(TARGETS cslam_core cslam_odometry_module cslam_vloop_module cslam_pgo_module
+               cslam_reloc_module
+       NAMESPACE cslam:: FILE "${CMAKE_CURRENT_BINARY_DIR}/cslamTargets.cmake")
+# The static libraries link these dependencies (found here the same way).
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/cslamConfig.cmake" "\
+include(CMakeFindDependencyMacro)
+find_dependency(OpenCV)
+find_dependency(Threads)
+find_dependency(Eigen3 NO_MODULE)
+find_dependency(PoseLib)
+find_dependency(GTSAM)
+find_dependency(E57Format)
+include(\"\${CMAKE_CURRENT_LIST_DIR}/cslamTargets.cmake\")
+")

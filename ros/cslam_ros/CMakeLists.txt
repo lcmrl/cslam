@@ -8,25 +8,57 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(message_filters REQUIRED)
+find_package(cv_bridge REQUIRED)
 
 # ---------------------------------------------------------- C++ modules --
-# The COLMAP-SLAM C++ modules are used in place from the repository's c++/
-# folder (nothing is copied here): a change there is compiled by the next
-# "colcon build". EXCLUDE_FROM_ALL builds only the libraries that the ROS nodes
-# link, e.g.
-#   target_link_libraries(my_node cslam_odometry_module)
-# (targets: cslam_core, cslam_odometry_module, cslam_vloop_module,
-#  cslam_pgo_module, cslam_reloc_module).
+# The COLMAP-SLAM C++ libraries are used from the C++ build folder (c++/build),
+# the same one the C++ executables are built in: nothing is copied or built
+# twice. c++/CMakeLists.txt exports them there (cslamConfig.cmake).
+#   - configure: if c++/build has no cslamConfig.cmake yet, it is configured.
+#   - build: every colcon build first runs "cmake --build c++/build" for the
+#     modules the nodes link (incremental), so changes in c++/ are compiled and
+#     the nodes relinked.
 set(CSLAM_CPP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../c++" CACHE PATH "Folder of the COLMAP-SLAM C++ code")
 get_filename_component(CSLAM_CPP_DIR "${CSLAM_CPP_DIR}" REALPATH)
-if(NOT EXISTS "${CSLAM_CPP_DIR}/CMakeLists.txt")
-  message(FATAL_ERROR "COLMAP-SLAM C++ code not found in ${CSLAM_CPP_DIR}. "
-                      "Set -DCSLAM_CPP_DIR=/path/to/cslam/c++")
+set(CSLAM_CPP_BUILD_DIR "${CSLAM_CPP_DIR}/build" CACHE PATH "Build folder of the COLMAP-SLAM C++ code")
+if(NOT EXISTS "${CSLAM_CPP_BUILD_DIR}/cslamConfig.cmake")
+  message(STATUS "Configuring the COLMAP-SLAM C++ code in ${CSLAM_CPP_BUILD_DIR}")
+  execute_process(COMMAND ${CMAKE_COMMAND} -S "${CSLAM_CPP_DIR}" -B "${CSLAM_CPP_BUILD_DIR}"
+                  RESULT_VARIABLE result)
+  if(NOT result EQUAL 0)
+    message(FATAL_ERROR "Cannot configure ${CSLAM_CPP_DIR} in ${CSLAM_CPP_BUILD_DIR}")
+  endif()
 endif()
-add_subdirectory("${CSLAM_CPP_DIR}" cslam_cpp EXCLUDE_FROM_ALL)
+find_package(cslam REQUIRED CONFIG PATHS "${CSLAM_CPP_BUILD_DIR}" NO_DEFAULT_PATH)
+
+set(CSLAM_CPP_TARGETS cslam_odometry_module)  # the C++ libraries the nodes use
+# JOB_SERVER_AWARE: the sub-build runs in parallel with colcon's make jobs.
+add_custom_target(cslam_cpp ALL
+  COMMAND ${CMAKE_COMMAND} --build "${CSLAM_CPP_BUILD_DIR}" --target ${CSLAM_CPP_TARGETS}
+  JOB_SERVER_AWARE TRUE
+  COMMENT "Building the COLMAP-SLAM C++ modules in ${CSLAM_CPP_BUILD_DIR}"
+  VERBATIM)
+
+# ------------------------------------------------------------------ nodes --
+add_executable(odometry_node src/odometry_node.cpp)
+add_dependencies(odometry_node cslam_cpp)
+target_link_libraries(odometry_node
+  cslam::cslam_odometry_module
+  rclcpp::rclcpp
+  ${sensor_msgs_TARGETS} ${nav_msgs_TARGETS} ${geometry_msgs_TARGETS}
+  tf2_ros::tf2_ros
+  message_filters::message_filters
+  cv_bridge::cv_bridge)
 
 # ---------------------------------------------------------------- install --
-install(DIRECTORY launch rviz DESTINATION share/${PROJECT_NAME})
+install(TARGETS odometry_node DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY launch rviz config DESTINATION share/${PROJECT_NAME})
 install(PROGRAMS scripts/images_to_bag.py DESTINATION lib/${PROJECT_NAME})
 
 ament_package()
