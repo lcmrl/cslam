@@ -1,8 +1,9 @@
 # COLMAP-SLAM, ROS 2 version
 
 ROS 2 **Jazzy** interface of the C++ COLMAP-SLAM (same ROS version as
-`third_party/colmap-odometry/ros`). Available: visual odometry (stereo and
-mono) and bag viewing in rviz2.
+`third_party/colmap-odometry/ros`). Available: SLAM (stereo and mono): visual
+odometry, loop detection (vloop-detector) and pose-graph optimization, plus
+bag viewing in rviz2.
 
 ## How the C++ code is used
 
@@ -16,19 +17,28 @@ are built in:
   the libraries the nodes use, then relinks the nodes. A change in `c++/` is
   compiled once and used by both the C++ executables and the ROS nodes. If
   `c++/build` does not exist yet, it is configured automatically.
-- the nodes are thin wrappers: `odometry_node` converts the ROS images and
-  calls `cslam::OdometryModule::process()`, the streaming entry point of the
-  odometry module (same code as `run()` on an image folder: on EuRoC MH_01 the
-  node gives the same trajectory and keyframes as `cslam_odometry`, stereo
-  and mono).
+- the node is a thin wrapper, wired like the C++ full pipeline
+  (`c++/apps/colmap_slam.cpp`): it converts the ROS images and calls
+  `cslam::OdometryModule::process()` (the streaming entry point of the
+  odometry module, same code as `run()` on an image folder), then passes the
+  keyframes to `cslam::VLoopDetector` and every frame and verified loop to
+  `cslam::PoseGraph`, each module on its own thread. On EuRoC MH_01 (stereo,
+  whole bag at real-time rate) it gives the same results as `colmap_slam`:
+  same 378 keyframes, same 75 loops (72 verified), ATE 2.74 m (odometry) and
+  0.47 m (optimized).
+
+  The modules run in one process because they exchange C++ objects in memory
+  (keyframe images, features, 3D points); separate ROS nodes would need
+  messages for all of them.
 
 ```
 ros/
 ├── Dockerfile, build_docker.sh, run_docker.sh, docker/entrypoint.sh
 └── cslam_ros/                       ROS 2 package (ament_cmake)
-    ├── src/odometry_node.cpp        visual odometry node
-    ├── config/odometry.yaml         odometry node parameters
-    ├── launch/odometry.launch.py    odometry (+ bag playback, rviz2)
+    ├── src/slam_node.cpp            SLAM node (odometry, vloop-detector, pose graph)
+    ├── config/slam.yaml             node parameters (options of the three modules)
+    ├── launch/slam.launch.py        SLAM (+ bag playback, rviz2)
+    ├── launch/odometry.launch.py    the same with loop_closure:=false
     ├── launch/view_bag.launch.py    bag playback + rviz2
     ├── rviz/                        rviz2 layouts
     └── scripts/images_to_bag.py     image folders -> ROS 2 bag (for tests)
@@ -55,18 +65,21 @@ Inside the container (in `/workspace/ros`):
 colcon build && source install/setup.bash
 ```
 
-## Visual odometry
+## SLAM
 
 ```bash
 # EuRoC stereo (the default calibration), on a bag
-ros2 launch cslam_ros odometry.launch.py bag:=/data/MH_01_easy.bag
+ros2 launch cslam_ros slam.launch.py bag:=/data/MH_01_easy.bag
 
 # mono
-ros2 launch cslam_ros odometry.launch.py mode:=mono bag:=/data/MH_01_easy.bag
+ros2 launch cslam_ros slam.launch.py mode:=mono bag:=/data/MH_01_easy.bag
+
+# odometry only (no loop detection, no pose graph)
+ros2 launch cslam_ros odometry.launch.py bag:=/data/MH_01_easy.bag
 
 # own camera, on a bag: calibration files, image topics of the bag, bag path
 # (ROS 2 bag folder or .mcap/.db3 file, or a ROS 1 .bag)
-ros2 launch cslam_ros odometry.launch.py \
+ros2 launch cslam_ros slam.launch.py \
     calibration_file:=/workspace/calibration/calibration_xxx.yaml \
     rig_file:=/workspace/calibration/camera_rig_xxx.yaml \
     image0:=/left/image_raw image1:=/right/image_raw \
@@ -74,7 +87,7 @@ ros2 launch cslam_ros odometry.launch.py \
 
 # own camera, live: as above without bag:= (the node subscribes to the
 # camera driver's topics)
-ros2 launch cslam_ros odometry.launch.py \
+ros2 launch cslam_ros slam.launch.py \
     calibration_file:=/workspace/calibration/calibration_xxx.yaml \
     rig_file:=/workspace/calibration/camera_rig_xxx.yaml \
     image0:=/left/image_raw image1:=/right/image_raw
@@ -89,35 +102,47 @@ ros2 launch cslam_ros odometry.launch.py \
 | `calibration_file` | `calibration/calibration_euroc.yaml` | intrinsics of cam0 (and cam1), format of the C++ version |
 | `rig_file` | `calibration/camera_rig_euroc.yaml` | pose of cam1 in the cam0 frame (stereo only) |
 | `image0`, `image1` | `/cam0/image_raw`, `/cam1/image_raw` | image topics (left, right) |
-| `params_file` | `config/odometry.yaml` | odometry options (detector, features, keyframes, ...) |
+| `loop_closure` | `true` | loop detection + pose graph; `false`: odometry only |
+| `params_file` | `config/slam.yaml` | module options (odometry, vloop-detector, pose graph) |
 | `bag` | (live) | bag to play; a ROS 1 `.bag` is converted once to `<name>_ros2/` |
 | `rate`, `loop`, `bag_delay` | `1.0`, `false`, `3.0` | bag playback (delay: node start-up) |
 | `rviz` | `true` | start rviz2 |
-| `output_dir` | (none) | also write `trajectory.txt` and `keyframes.txt` (format of `cslam_odometry`) |
+| `output_dir` | (none) | also write the files of `colmap_slam`: `trajectory.txt`, `keyframes.txt`, `loops.txt`, `trajectory_optimized.txt` (at shutdown) |
 
-The options in `config/odometry.yaml` have the meaning of the command-line
+The options in `config/slam.yaml` have the meaning of the command-line
 options of the C++ executables (`c++/apps/cli.h`); copy the file and pass it
 with `params_file:=`. Learned features (`detector: superpoint`, ...) need the
-ONNX models exported in the colmap-odometry submodule.
+ONNX models exported in the colmap-odometry submodule. Loop detection needs
+the NetVLAD model `c++/models/netvlad_pitts30k.onnx` (see `c++/README.md`;
+`netvlad_model` to use another path).
 
-Node `cslam_odometry` (stereo frames synchronized by timestamp):
+Node `cslam` (stereo frames synchronized by timestamp):
 
 | topic | type | |
 |---|---|---|
-| `~/odometry` | `nav_msgs/Odometry` | pose of cam0, every frame |
-| `~/path` | `nav_msgs/Path` | all poses |
-| `~/keyframes` | `geometry_msgs/PoseArray` | keyframe poses |
-| TF `odom` → `cam0` | | pose of cam0 |
+| `~/odometry` | `nav_msgs/Odometry` | odometry pose of cam0, every frame |
+| `~/path` | `nav_msgs/Path` | odometry poses |
+| `~/keyframes` | `geometry_msgs/PoseArray` | keyframe poses (odometry) |
+| `~/path_optimized` | `nav_msgs/Path` | pose-graph estimate of every frame, after each loop and every `optimized_publish_period` |
+| `~/loops` | `visualization_msgs/MarkerArray` | loops between optimized keyframe positions: verified (blue), tentative (yellow) |
+| TF `odom` → `cam0` | | odometry pose of cam0 |
 
 `odom` is the cam0 frame of the first image (optical axes: x right, y down,
-z forward), in metres for stereo and arbitrary units for mono. The launch file
-adds a static `map` → `odom` rotation so that `map` has ROS axes (x forward,
-z up), the fixed frame in rviz2.
+z forward), in metres for stereo and arbitrary units for mono; the optimized
+poses are in the same frame (the pose graph fixes the first frame). The launch
+file adds a static `map` → `odom` rotation so that `map` has ROS axes
+(x forward, z up), the fixed frame in rviz2.
 
-Images are processed on a worker thread; if the odometry is slower than the
-camera, up to `max_queue` frames wait and newer ones are dropped (with a
-warning): play bags slower (`rate:=0.5`). Stereo ORB on EuRoC takes ~20 ms per
-frame.
+Each module runs on its own thread, so the odometry never waits for the loop
+detection or the optimization. If the odometry is slower than the camera, up
+to `max_queue` frames wait and newer ones are dropped (with a warning): play
+bags slower (`rate:=0.5`). On EuRoC (RTX 3050 Laptop): stereo ORB odometry
+~20 ms per frame, NetVLAD + loop search ~26 ms per keyframe (GPU), pose-graph
+update ~0.6 ms.
+
+In mono, loops are detected but never verified (verification needs the stereo
+3D points), so the pose graph (scale-aware, Similarity3) only uses the
+odometry, as in `colmap_slam`.
 
 ## View a bag
 

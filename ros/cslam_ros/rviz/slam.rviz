@@ -1,4 +1,5 @@
-# rviz2 layout of odometry.launch.py (the launch file adds the cam0 image).
+# rviz2 layout of slam.launch.py (the launch file adds the cam0 image).
+# Odometry path green, optimized path orange, loops: verified blue, tentative yellow.
 Panels:
   - Class: rviz_common/Displays
     Name: Displays
@@ -16,11 +17,32 @@ Visualization Manager:
       Reference Frame: map
     - Class: rviz_default_plugins/Path
       Enabled: true
-      Name: Trajectory
+      Name: Odometry path
       Color: 25; 255; 0
       Line Style: Lines
       Topic:
-        Value: /cslam_odometry/path
+        Value: /cslam/path
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/Path
+      Enabled: true
+      Name: Optimized path
+      Color: 255; 140; 0
+      Line Style: Billboards
+      Line Width: 0.03
+      Topic:
+        Value: /cslam/path_optimized
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: Loops
+      Topic:
+        Value: /cslam/loops
         Depth: 1
         Durability Policy: Transient Local
         History Policy: Keep Last
@@ -32,7 +54,7 @@ Visualization Manager:
       Axes Length: 0.3
       Axes Radius: 0.02
       Topic:
-        Value: /cslam_odometry/keyframes
+        Value: /cslam/keyframes
         Depth: 1
         Durability Policy: Transient Local
         History Policy: Keep Last

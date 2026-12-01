@@ -15,6 +15,7 @@ find_package(geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(message_filters REQUIRED)
 find_package(cv_bridge REQUIRED)
+find_package(visualization_msgs REQUIRED)
 
 # ---------------------------------------------------------- C++ modules --
 # The COLMAP-SLAM C++ libraries are used from the C++ build folder (c++/build),
@@ -37,7 +38,8 @@ if(NOT EXISTS "${CSLAM_CPP_BUILD_DIR}/cslamConfig.cmake")
 endif()
 find_package(cslam REQUIRED CONFIG PATHS "${CSLAM_CPP_BUILD_DIR}" NO_DEFAULT_PATH)
 
-set(CSLAM_CPP_TARGETS cslam_odometry_module)  # the C++ libraries the nodes use
+# The C++ libraries the nodes use
+set(CSLAM_CPP_TARGETS cslam_odometry_module cslam_vloop_module cslam_pgo_module)
 # JOB_SERVER_AWARE: the sub-build runs in parallel with colcon's make jobs.
 add_custom_target(cslam_cpp ALL
   COMMAND ${CMAKE_COMMAND} --build "${CSLAM_CPP_BUILD_DIR}" --target ${CSLAM_CPP_TARGETS}
@@ -46,18 +48,22 @@ add_custom_target(cslam_cpp ALL
   VERBATIM)
 
 # ------------------------------------------------------------------ nodes --
-add_executable(odometry_node src/odometry_node.cpp)
-add_dependencies(odometry_node cslam_cpp)
-target_link_libraries(odometry_node
-  cslam::cslam_odometry_module
+# Odometry + loop detection + pose graph (loop_closure: false = odometry only).
+add_executable(slam_node src/slam_node.cpp)
+add_dependencies(slam_node cslam_cpp)
+target_link_libraries(slam_node
+  cslam::cslam_odometry_module cslam::cslam_vloop_module cslam::cslam_pgo_module
   rclcpp::rclcpp
-  ${sensor_msgs_TARGETS} ${nav_msgs_TARGETS} ${geometry_msgs_TARGETS}
+  ${sensor_msgs_TARGETS} ${nav_msgs_TARGETS} ${geometry_msgs_TARGETS} ${visualization_msgs_TARGETS}
   tf2_ros::tf2_ros
   message_filters::message_filters
   cv_bridge::cv_bridge)
+# NetVLAD model of the vloop-detector, in the C++ folder (not in git, see c++/README.md)
+target_compile_definitions(slam_node PRIVATE
+  CSLAM_DEFAULT_NETVLAD_MODEL="${CSLAM_CPP_DIR}/models/netvlad_pitts30k.onnx")
 
 # ---------------------------------------------------------------- install --
-install(TARGETS odometry_node DESTINATION lib/${PROJECT_NAME})
+install(TARGETS slam_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch rviz config DESTINATION share/${PROJECT_NAME})
 install(PROGRAMS scripts/images_to_bag.py DESTINATION lib/${PROJECT_NAME})
 
